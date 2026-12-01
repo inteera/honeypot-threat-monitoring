@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Honeypot Threat Monitoring</title>
+<meta name="description" content="Semester project, Security in Communications (VŠB-TUO, 2026/27): deployment of a Cowrie SSH/Telnet honeypot and analysis of 28 days of real attack traffic.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="progress" id="progress"></div>
+
+<header class="topbar">
+  <a class="brand" href="#top"><span class="logo" aria-hidden="true"></span>Honeypot Threat Monitoring <span class="sub">ZBVK · 2026/27</span></a>
+  <span class="spacer"></span>
+  <span class="status"><span class="dot" aria-hidden="true"></span>Sensor offline<span class="long">&nbsp;· data frozen 1 Dec 2026</span></span>
+</header>
+
+<div class="layout" id="top">
+<nav class="toc" aria-label="Contents">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#introduction"><span class="n">01</span>Introduction</a></li>
+    <li><a href="#state-of-the-art"><span class="n">02</span>State of the art</a></li>
+    <li><a href="#technology"><span class="n">03</span>Technology and attacks</a></li>
+    <li><a href="#deployment"><span class="n">04</span>Practical deployment</a></li>
+    <li><a href="#results"><span class="n">05</span>Results</a>
+      <ol>
+        <li><a href="#r-volume">Volume and timing</a></li>
+        <li><a href="#r-sources">Sources</a></li>
+        <li><a href="#r-credentials">Credentials</a></li>
+        <li><a href="#r-behaviour">Behaviour</a></li>
+        <li><a href="#r-campaigns">Campaigns</a></li>
+        <li><a href="#r-malware">Captured payloads</a></li>
+        <li><a href="#r-compare">Honeypot vs. production</a></li>
+      </ol>
+    </li>
+    <li><a href="#own-view"><span class="n">06</span>Own view and contribution</a></li>
+    <li><a href="#conclusion"><span class="n">07</span>Conclusion</a></li>
+    <li><a href="#references"><span class="n">08</span>References</a></li>
+    <li><a href="#appendix"><span class="n">A</span>Appendix</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<!-- ============================================================ TITLE -->
+<div class="hero">
+  <p class="kicker">Semester project · Topic 13 · Security in Communications</p>
+  <h1>Installation and Configuration of a Honeypot for Monitoring <span class="grad">Real Security Threats</span></h1>
+  <p class="subtitle">A Cowrie SSH/Telnet honeypot ran for 28 days on a public server in November 2026. This site describes how it was built and isolated, and what the attackers who found it did.</p>
+  <ul class="chips">
+    <li class="chip b">Cowrie 3.1.5</li>
+    <li class="chip v">SSH · Telnet</li>
+    <li class="chip g">28.2 days live</li>
+    <li class="chip">3 Nov → 1 Dec 2026</li>
+  </ul>
+  <dl class="meta">
+    <div><dt>Author</dt><dd>Arda Coşkun · COS0035</dd></div>
+    <div><dt>Course</dt><dd>Security in Communications (440-2320 / ZBVK)</dd></div>
+    <div><dt>Lecturer</dt><dd>Ing. Filip Řezáč, Ph.D.</dd></div>
+    <div><dt>Institution</dt><dd>VŠB – Technical University of Ostrava, winter 2026/27</dd></div>
+    <div><dt>Observation window</dt><dd>3 Nov 09:05 – 1 Dec 13:33 UTC</dd></div>
+  </dl>
+
+  <div class="tiles" role="list">
+    <div class="tile" role="listitem"><div class="label">Attack sessions</div><div class="value" data-k="totals.sessions">4,409</div><div class="note"><span data-k="totals.per_day">156.4</span> per day</div></div>
+    <div class="tile" role="listitem"><div class="label">Unique source IPs</div><div class="value" data-k="totals.ips">772</div><div class="note">from <span data-k="totals.countries">86</span> countries</div></div>
+    <div class="tile" role="listitem"><div class="label">Time to first attack</div><div class="value"><span data-k="first_contact.after_min">35.6</span><small>min</small></div><div class="note">a Telnet bot</div></div>
+    <div class="tile" role="listitem"><div class="label">Login attempts</div><div class="value" data-k="totals.logins">3,105</div><div class="note"><span data-k="totals.uniq_combos">1,806</span> distinct pairs</div></div>
+    <div class="tile" role="listitem"><div class="label">Commands typed</div><div class="value" data-k="totals.commands">21,118</div><div class="note"><span data-k="totals.uniq_commands">402</span> distinct</div></div>
+    <div class="tile" role="listitem"><div class="label">Malicious payloads</div><div class="value" data-k="totals.uniq_payloads">6</div><div class="note">2 bots, 3 loaders, 1 probe</div></div>
+  </div>
+</div>
+
+<section style="padding-top:28px" aria-labelledby="abs-h">
+  <div class="card abstract" style="max-width:1000px">
+    <span class="ctag" id="abs-h">Abstract</span>
+    <p>I deployed Cowrie 3.1.5, a medium-interaction SSH and Telnet honeypot, in an isolated Docker container on a public Ubuntu server and left it running from 3 November to 1 December 2026. The first automated attack arrived 35 minutes after the honeypot went online. Over 28.2 days it recorded <span data-k="totals.sessions">4,409</span> sessions from <span data-k="totals.ips">772</span> IP addresses in <span data-k="totals.countries">86</span> countries. Telnet attackers were numerous but individually quiet: 691 addresses, most of them compromised IoT devices running Mirai-family loaders. SSH attackers were few but loud: of 82 addresses, only 9 tried to log in, and three cloud servers running a Go-based credential checker made 98% of those attempts. The honeypot captured six malicious payloads, including a persistence stager that installs the same cron and systemd mechanisms I found on this server during a real intrusion in August 2026. Comparing the honeypot with the server's real SSH daemon over the same period shows that the two ports attracted different attackers: 99% of the password guessing on port 22 came from three hosts on three days, and none of them touched the honeypot.</p>
+    <div class="kw"><span class="chip">honeypot</span><span class="chip">Cowrie</span><span class="chip">SSH</span><span class="chip">Telnet</span><span class="chip">Mirai</span><span class="chip">IoT botnet</span><span class="chip">brute force</span><span class="chip">threat intelligence</span><span class="chip">container isolation</span></div>
+  </div>
+</section>
+
+<!-- ============================================================ 1 INTRODUCTION -->
+<section id="introduction">
+  <div class="sec-head"><span class="sec-num">01</span><div><p class="sec-kicker">Motivation and goals</p><h2>Introduction</h2></div><span class="rule"></span></div>
+
+  <div class="cards c2">
+    <div class="card b">
+      <span class="ctag">The problem</span>
+      <p>Any machine with a public IPv4 address receives unsolicited traffic within minutes of going online. Most of it comes from automated tools: Internet-wide scanners, credential-guessing bots, and infected devices trying to recruit new members into botnets.</p>
+      <p>Administrators usually see this traffic only as noise in authentication logs. A well-configured server rejects the attacker before the attacker can show what they intended to do.</p>
+    </div>
+    <div class="card v">
+      <span class="ctag">The idea</span>
+      <p>A <strong>honeypot</strong> reverses this. It is a system with no production purpose, deployed so that it will be attacked. No legitimate user has a reason to connect to it, so every interaction is suspicious by definition.</p>
+      <p>It can let the attacker "succeed" and record what happens next: which credentials work, which commands are typed, which malware is downloaded, and where it comes from.</p>
+    </div>
+  </div>
+
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="idx">GOAL 01</span><p class="card-title">Select, install, configure</p><p>Choose a suitable honeypot, deploy it on a real Internet-facing server, and isolate it so that it cannot be used to harm the host or third parties.</p></div>
+    <div class="card pad-s v"><span class="idx">GOAL 02</span><p class="card-title">Operate and analyse</p><p>Run it long enough to collect a representative sample of real attacks, then analyse volume, timing, origin, credentials, commands and malware.</p></div>
+    <div class="card pad-s g"><span class="idx">GOAL 03</span><p class="card-title">Compare with real operation</p><p>Compare what the honeypot saw with the attacks that reached the real services on the same machine over the same period.</p></div>
+  </div>
+
+  <div class="callout v">
+    <span class="t">Personal motivation</span>
+    <p>In August 2026 I found a backdoor on this same server. The attacker could not be identified, because the logs from the time of the intrusion had already been deleted. Part of the reason for this project was to see the "other side" of such an incident: what automated attackers do once they get a shell. See <a href="#own-view">section 6</a>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 2 STATE OF THE ART -->
+<section id="state-of-the-art">
+  <div class="sec-head"><span class="sec-num">02</span><div><p class="sec-kicker">Background and related work</p><h2>State of the art</h2></div><span class="rule"></span></div>
+
+  <h3><span class="i">2.1</span>Origins</h3>
+  <div class="timeline">
+    <div class="tl"><div class="yr">1986</div><p>Clifford Stoll tracks an intruder at Lawrence Berkeley Laboratory by feeding him fabricated "classified" files [1].</p></div>
+    <div class="tl"><div class="yr">1991</div><p>Bill Cheswick (AT&amp;T Bell Labs) builds a jail around the attacker "Berferd" and watches him for months [2].</p></div>
+    <div class="tl"><div class="yr">1997</div><p>Fred Cohen's <em>Deception Toolkit</em>, the first widely distributed honeypot software.</p></div>
+    <div class="tl"><div class="yr">1999</div><p>Lance Spitzner founds the <em>Honeynet Project</em>; honeypots become a research discipline [3].</p></div>
+    <div class="tl"><div class="yr">2004</div><p>Provos' <em>honeyd</em> simulates whole networks of virtual hosts [6].</p></div>
+    <div class="tl"><div class="yr">2016</div><p>Mirai: a botnet of ~600,000 IoT devices built from a short list of default passwords [8].</p></div>
+  </div>
+  <div class="callout b"><span class="t">Definition</span><p>A honeypot is a security resource whose value lies in being probed, attacked or compromised (Spitzner [3]).</p></div>
+
+  <h3><span class="i">2.2</span>Classification</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Interaction level</th><th>What the attacker gets</th><th>Risk</th><th>Examples</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Low</strong></td><td>A listening port and a scripted banner or login prompt; no shell</td><td>Very low</td><td>honeyd [6], OpenCanary, Heralding</td></tr>
+        <tr><td><strong>Medium</strong></td><td>An emulated service with a fake shell and filesystem; commands are interpreted by the honeypot, never executed on a real OS</td><td>Low</td><td>Cowrie, Dionaea, Conpot</td></tr>
+        <tr><td><strong>High</strong></td><td>A real operating system, often a VM, instrumented and monitored</td><td>High: the attacker really controls a machine</td><td>Honeynet GenIII, Cowrie in proxy mode, IoTBOX [9]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="ctag">Research honeypots</span><p>Collect data about attackers in general, as this project does [3], [4], [5].</p></div>
+    <div class="card pad-s v"><span class="ctag">Production honeypots</span><p>Decoys and <em>honeytokens</em> (fake credentials, files, database rows) inside an organisation's network; any access raises an alert.</p></div>
+    <div class="card pad-s g"><span class="ctag">Honeynets</span><p>Several sensors in different networks give a broader picture. The group at VŠB showed this for VoIP threats with a distributed honeypot network and automated analysis [7].</p></div>
+  </div>
+
+  <h3><span class="i">2.3</span>Current tools</h3>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="ctag">Selected</span><p class="card-title">Cowrie [10]</p><p><code>SSH</code> <code>Telnet</code> <code>SFTP/SCP</code> · medium interaction, optional proxy to a real backend. Fork of Kippo (2009). Fake filesystem, JSON event log, TTY recordings, automatic capture of downloaded files.</p></div>
+    <div class="card pad-s"><span class="ctag">Malware capture</span><p class="card-title">Dionaea</p><p><code>SMB</code> <code>HTTP</code> <code>FTP</code> <code>SIP</code>… · built to capture malware that spreads by exploiting services.</p></div>
+    <div class="card pad-s"><span class="ctag">Industrial</span><p class="card-title">Conpot</p><p><code>Modbus</code> <code>S7</code> <code>BACnet</code> <code>IPMI</code> · emulates industrial control systems (ICS/SCADA).</p></div>
+    <div class="card pad-s"><span class="ctag">Credentials only</span><p class="card-title">Heralding</p><p><code>SSH</code> <code>FTP</code> <code>PostgreSQL</code> <code>VNC</code>… · low interaction; only records credentials, across many protocols.</p></div>
+    <div class="card pad-s"><span class="ctag">Platform</span><p class="card-title">T-Pot [11]</p><p>Over 20 honeypots plus the Elastic Stack (Deutsche Telekom). Needs much more memory than a small VPS has.</p></div>
+    <div class="card pad-s"><span class="ctag">Alerting</span><p class="card-title">OpenCanary</p><p>Lightweight low-interaction decoys for internal networks (production use).</p></div>
+  </div>
+
+  <h3><span class="i">2.4</span>What research has shown</h3>
+  <div class="cards c2">
+    <div class="card b"><span class="ctag">IoT botnets dominate Telnet</span><p>Pa Pa et al. built <em>IoTPOT</em> and showed in 2015 that Telnet attacks grew sharply from 2014, with malware served for many CPU architectures [9]. A year later Mirai peaked at about 600,000 infected devices, spreading with nothing more than a short dictionary of factory-default passwords [8]. Its source was published in September 2016 and spawned many variants (Sora, Owari, Josho…) that compete for the same devices [8], [12].</p></div>
+    <div class="card v"><span class="ctag">Client fingerprinting</span><p>Attack tools can be identified by protocol behaviour, not only IP address. HASSH (Salesforce, 2018) hashes the algorithms an SSH client offers during key exchange: the same tool gives the same hash from thousands of addresses [13].</p></div>
+    <div class="card g"><span class="ctag">Honeypots can be detected</span><p>Vetterl and Clayton fingerprinted low- and medium-interaction honeypots at Internet scale, sometimes with a single packet, and found thousands of them [14]. Data from tools like Cowrie is therefore biased towards automated, opportunistic attacks (discussed in <a href="#own-view">section 6</a>).</p></div>
+    <div class="card"><span class="ctag">Common vocabulary</span><p>MITRE ATT&amp;CK [15] catalogues attacker tactics and techniques. It is used in <a href="#r-behaviour">section 5.4</a> to describe the observed behaviour.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 3 TECHNOLOGY -->
+<section id="technology">
+  <div class="sec-head"><span class="sec-num">03</span><div><p class="sec-kicker">How the honeypot and the attacks work</p><h2>Technology and attacks</h2></div><span class="rule"></span></div>
+
+  <h3><span class="i">3.1</span>How Cowrie works</h3>
+  <p class="lead">Cowrie is written in Python on top of Twisted. It implements the SSH server with Twisted Conch and the Telnet server with Twisted's Telnet support, so from the network an attacker sees what looks like an ordinary Linux machine. After the attacker "logs in", Cowrie does not start a shell. It parses each command line itself and answers from:</p>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="ctag">Fake filesystem</span><p>A pickled directory tree of a Debian system with realistic <code>/proc/cpuinfo</code>, <code>/etc/passwd</code> and so on. It accepts writes that only exist in memory for that session.</p></div>
+    <div class="card pad-s v"><span class="ctag">Emulated commands</span><p>Dozens of commands (<code>uname</code>, <code>cat</code>, <code>wget</code>, <code>curl</code>, <code>tftp</code>, <code>busybox</code>, <code>chmod</code>…), each implemented in Python.</p></div>
+    <div class="card pad-s g"><span class="ctag">User database</span><p>Decides which credentials are "correct". The default accepts almost any username and password, except a few deliberately rejected pairs such as <code>root/root</code>, so most attackers get in and reveal their next steps.</p></div>
+  </div>
+  <div class="card frame">
+    <span class="ctag">Logging and capture</span>
+    <p>Every event is written as one JSON object per line: connection, client version, key-exchange algorithms (including the HASSH value), each login attempt with username and password, each command, each file download, session end. Interactive sessions are also recorded as replayable TTY logs. When an attacker runs <code>wget</code> or <code>curl</code>, Cowrie really downloads the file to a quarantine directory and logs its SHA-256 hash, but never executes it. This is how malware samples are collected safely.</p>
+  </div>
+
+  <h3><span class="i">3.2</span>The attacks a Cowrie honeypot sees</h3>
+  <div class="cards c2">
+    <div class="card b"><span class="ctag">Credential brute force · T1110</span><p>The attacker tries username/password pairs from a dictionary until one works. On SSH these are generic Linux and application accounts (<code>root</code>, <code>admin</code>, <code>ubuntu</code>, <code>oracle</code>). On Telnet they are factory defaults of specific devices, for example <code>root/xc3511</code> (XiongMai DVRs) or <code>root/vizxv</code> (Dahua cameras), both in the Mirai dictionary [8].</p></div>
+    <div class="card g"><span class="ctag">Credential validation</span><p>Some tools install nothing. They log in, run a command whose output they know (here <code>echo -e "\x6F\x6B"</code>, which prints <code>ok</code>), and disconnect. They build lists of working credentials that are sold or used later. To a honeypot that accepts every password, they look like hundreds of very short successful sessions.</p></div>
+  </div>
+
+  <h4 style="margin-top:22px">The Mirai-style infection chain</h4>
+  <p class="narrow" style="color:var(--text-2)">Mirai and its descendants infect a device in a fixed sequence, visible almost step by step in the honeypot data (<a href="#r-campaigns">5.5</a>):</p>
+  <ol class="chain">
+    <li><strong>Scan and log in</strong>Random IPv4 addresses are probed on ports 23 and 2323 with credentials from the built-in dictionary.</li>
+    <li><strong>Escape the vendor CLI</strong>Routers often drop Telnet users into a restricted shell, so the bot types <code>enable</code>, <code>system</code>, <code>shell</code>, <code>sh</code>.</li>
+    <li><strong>Confirm BusyBox</strong><code>/bin/busybox HISILICON</code> runs a non-existent applet. The reply <code>applet not found</code> proves a usable shell; the tag word identifies the campaign.</li>
+    <li><strong>Find a writable directory</strong><code>&gt;/tmp/.f &amp;&amp; chmod 777 /tmp/.f &amp;&amp; /tmp/.f</code>, repeated for a dozen directories, because many are read-only or <code>noexec</code>.</li>
+    <li><strong>Identify the CPU</strong><code>cat /proc/self/exe</code> returns an ELF header whose machine field selects the ARM, MIPS, x86 or PowerPC build.</li>
+    <li><strong>Transfer the bot</strong>With <code>wget</code>, <code>tftp</code> or <code>ftpget</code>, or byte by byte with <code>echo -ne "\x7f\x45\x4c\x46…"</code> if none exists.</li>
+    <li><strong>Remove competitors, persist</strong>Kill rival botnets, delete the dropper, optionally install cron or init-script persistence.</li>
+    <li><strong>Spread</strong>The new bot starts scanning for the next victim, and the cycle repeats.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ 4 DEPLOYMENT -->
+<section id="deployment">
+  <div class="sec-head"><span class="sec-num">04</span><div><p class="sec-kicker">Selection, installation, isolation</p><h2>Practical deployment</h2></div><span class="rule"></span></div>
+
+  <h3><span class="i">4.1</span>Tool selection</h3>
+  <p class="lead">Requirements: real attacks on a small public VPS, SSH and Telnet coverage, command-level visibility rather than only credentials, malware capture, and a memory footprint small enough to share a server with other services.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Candidate</th><th>Decision</th><th>Reason</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Cowrie</strong></td><td class="yes">Selected</td><td>Meets every requirement: SSH + Telnet, full command logs, file capture, ~70 MB of RAM in operation</td></tr>
+        <tr><td>T-Pot</td><td>Rejected</td><td>More protocols, but its Elastic Stack alone needs more memory than the server had</td></tr>
+        <tr><td>Heralding</td><td>Rejected</td><td>Records only credentials, nothing after login</td></tr>
+        <tr><td>Dionaea</td><td>Rejected</td><td>Targets exploit-based propagation rather than interactive logins</td></tr>
+        <tr><td>High-interaction VM</td><td>Rejected</td><td>A really compromised machine next to production services was not an acceptable risk</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3><span class="i">4.2</span>Environment</h3>
+  <dl class="kv">
+    <div><dt>Server</dt><dd>Public VPS (Hostinger), Ubuntu 22.04.5 LTS, one public IPv4 address. The host also runs production web services (a forum and a website) and a real SSH daemon.</dd></div>
+    <div><dt>Honeypot</dt><dd>Cowrie 3.1.5, official image <code>cowrie/cowrie</code> (build of 31 Oct 2026), Docker Compose project <code>honeypot</code></dd></div>
+    <div><dt>Exposed ports</dt><dd><code>2222/tcp</code> → SSH · <code>23/tcp</code> and <code>2323/tcp</code> → Telnet. IPv4 only: on IPv6, Docker's userland proxy would hide the attacker's source address.</dd></div>
+    <div><dt>Real SSH</dt><dd>Kept on <code>22/tcp</code>, key-only, because CI/CD deployments of the production services depend on it (see limitations in 6.4).</dd></div>
+    <div><dt>Disguise</dt><dd>Hostname <code>srv-backup-02</code>, default Debian filesystem</dd></div>
+    <div><dt>Running time</dt><dd>3 Nov 2026 09:05:24 UTC → 1 Dec 2026 13:33:24 UTC = <strong>28.2 days</strong></dd></div>
+  </dl>
+
+  <h3><span class="i">4.3</span>Isolation: five layers</h3>
+  <p class="lead">Running a honeypot next to production services is a risk that has to be engineered down. If an attacker escaped the emulation, or used the honeypot as a relay, the consequences would fall on the real services and on the server's IP reputation.</p>
+
+  <figure class="diagram">
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">Deployment and isolation</span><span class="fig-sub">every arrow out of the trap network that is not green is dropped and logged</span></div>
+      <svg viewBox="0 0 1000 430" role="img" aria-label="Diagram: Internet traffic reaches Docker port mappings 2222, 23 and 2323 which forward to the Cowrie container on an isolated bridge network 172.30.250.0/24. Outbound traffic from that network is allowed only to DNS, HTTP and HTTPS; private networks, SMTP and the host itself are blocked.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#464c63"/></marker>
+          <marker id="ar-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1baf7a"/></marker>
+          <marker id="ar-x" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#d03b3b"/></marker>
+        </defs>
+        <rect x="16" y="150" width="140" height="110" rx="10" class="d-box"/>
+        <text x="86" y="190" text-anchor="middle" class="d-t">Internet</text>
+        <text x="86" y="210" text-anchor="middle" class="d-s">scanners, bots,</text>
+        <text x="86" y="226" text-anchor="middle" class="d-s">infected IoT devices</text>
+        <rect x="186" y="20" width="798" height="392" rx="14" class="d-box-strong"/>
+        <text x="204" y="46" class="d-t">VPS · Ubuntu 22.04 · public IPv4</text>
+        <text x="204" y="64" class="d-s">ufw + iptables (DOCKER-USER chain)</text>
+        <rect x="204" y="120" width="140" height="170" rx="10" class="d-box"/>
+        <text x="274" y="144" text-anchor="middle" class="d-t">Published ports</text>
+        <text x="274" y="172" text-anchor="middle" class="d-m">:2222 → SSH</text>
+        <text x="274" y="194" text-anchor="middle" class="d-m">:23   → Telnet</text>
+        <text x="274" y="216" text-anchor="middle" class="d-m">:2323 → Telnet</text>
+        <text x="274" y="250" text-anchor="middle" class="d-s">IPv4 only,</text>
+        <text x="274" y="266" text-anchor="middle" class="d-s">source IP preserved</text>
+        <path d="M156,205 H198" class="d-arrow" marker-end="url(#ar)"/>
+        <rect x="374" y="96" width="306" height="218" rx="12" class="d-trap"/>
+        <text x="390" y="120" class="d-t">① Isolated network 172.30.250.0/24</text>
+        <rect x="392" y="136" width="270" height="160" rx="10" class="d-box"/>
+        <text x="527" y="162" text-anchor="middle" class="d-t">Cowrie 3.1.5 container</text>
+        <text x="527" y="184" text-anchor="middle" class="d-s">⑤ uid 999 · all capabilities dropped</text>
+        <text x="527" y="202" text-anchor="middle" class="d-s">read-only root FS · no-new-privileges</text>
+        <text x="527" y="220" text-anchor="middle" class="d-s">384 MB RAM · 0.5 CPU · 200 processes</text>
+        <text x="527" y="246" text-anchor="middle" class="d-s">④ SSH port forwarding (direct-tcpip) off</text>
+        <text x="527" y="272" text-anchor="middle" class="d-m">volume: JSON logs · TTY · downloads</text>
+        <path d="M344,205 H368" class="d-arrow" marker-end="url(#ar)"/>
+        <path d="M680,150 H730" class="d-ok" marker-end="url(#ar-ok)"/>
+        <rect x="736" y="112" width="232" height="76" rx="10" class="d-box"/>
+        <text x="752" y="136" class="d-lbl-ok">② ALLOWED OUT</text>
+        <text x="752" y="156" class="d-s">DNS 53 · HTTP 80 · HTTPS 443</text>
+        <text x="752" y="174" class="d-s">malware is fetched and captured</text>
+        <path d="M680,240 H730" class="d-block" marker-end="url(#ar-x)"/>
+        <rect x="736" y="200" width="232" height="96" rx="10" class="d-box"/>
+        <text x="752" y="224" class="d-lbl-block">② DROPPED + LOGGED</text>
+        <text x="752" y="244" class="d-s">SMTP 25 · FTP 21 · TFTP 69</text>
+        <text x="752" y="262" class="d-s">10/8 · 172.16/12 · 192.168/16</text>
+        <text x="752" y="280" class="d-s">and anything else</text>
+        <path d="M527,314 V352" class="d-block" marker-end="url(#ar-x)"/>
+        <text x="539" y="340" class="d-lbl-block">③ ufw: deny 172.30.250.0/24 → host</text>
+        <rect x="374" y="356" width="594" height="44" rx="10" class="d-box"/>
+        <text x="390" y="383" class="d-s">Production services on the host: web server, forum, database, mail relay, real sshd :22</text>
+      </svg>
+    </div>
+    <figcaption><b>FIG 1</b>Deployment architecture. The numbers correspond to the isolation layers below.</figcaption>
+  </figure>
+
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="idx">LAYER 01</span><p class="card-title">Separate network</p><p>Docker bridge <code>172.30.250.0/24</code>, shared with no other container on the host.</p></div>
+    <div class="card pad-s v"><span class="idx">LAYER 02</span><p class="card-title">Egress filter</p><p>Chain <code>HONEYPOT-OUT</code>, jumped to from <code>DOCKER-USER</code> (before Docker's own rules; ufw does not see container traffic). Only DNS, HTTP and HTTPS leave, so attacker downloads still work. Everything else is dropped and logged as <code>HONEYPOT-OUT-DROP</code>; a systemd unit re-creates the chain at boot.</p></div>
+    <div class="card pad-s g"><span class="idx">LAYER 03</span><p class="card-title">No access to the host</p><p>A ufw rule denies all traffic from the honeypot network to the host's own services: database, mail relay, SSH.</p></div>
+    <div class="card pad-s b"><span class="idx">LAYER 04</span><p class="card-title">No relaying</p><p>SSH port forwarding is disabled in Cowrie, so the honeypot cannot be used as a proxy for spam or further attacks.</p></div>
+    <div class="card pad-s v"><span class="idx">LAYER 05</span><p class="card-title">Hardened container</p><p>Non-root user, all capabilities dropped, read-only root filesystem, <code>no-new-privileges</code>, memory, CPU and process limits.</p></div>
+    <div class="card pad-s g"><span class="idx">VERIFIED</span><p class="card-title"><span class="check">✓</span>Tested before go-live</p><p>From inside the container: host mail relay, database, real SSH and HTTPS, external <code>1.1.1.1:25</code> and <code>8.8.8.8:22</code> all unreachable; <code>1.1.1.1:443</code> reachable as intended. Production sites returned the same status codes before and after.</p></div>
+  </div>
+
+  <div class="card pad-s" style="margin-bottom:14px">
+    <span class="ctag">docker-compose.yml (core)</span>
+<pre><code><span class="k">services:</span>
+  <span class="k">cowrie:</span>
+    image: cowrie/cowrie:latest   <span class="c"># 3.1.5, build of 31 Oct 2026</span>
+    ports: [<span class="s">"0.0.0.0:2222:2222"</span>, <span class="s">"0.0.0.0:23:2223"</span>, <span class="s">"0.0.0.0:2323:2223"</span>]
+    environment:
+      COWRIE_TELNET_ENABLED: <span class="s">"yes"</span>
+      COWRIE_SSH_FORWARDING: <span class="s">"no"</span>
+      COWRIE_HONEYPOT_HOSTNAME: <span class="s">"srv-backup-02"</span>
+    networks: [tuzak]             <span class="c"># 172.30.250.0/24</span>
+    read_only: true
+    tmpfs: [<span class="s">"/tmp:size=64m"</span>]
+    cap_drop: [ALL]
+    security_opt: [<span class="s">"no-new-privileges:true"</span>]
+    mem_limit: 384m
+    cpus: <span class="s">"0.50"</span>
+    pids_limit: 200</code></pre>
+  </div>
+
+  <h3><span class="i">4.4</span>Data collection and analysis pipeline</h3>
+  <ol class="chain c4">
+        <li><strong>Daily archive</strong>Cron at 00:15 UTC copied each rotated JSON log outside the container, compressed, 150-day retention. Losing logs was exactly the failure of the August incident.</li>
+        <li><strong>Monitoring</strong>A status script showed container state, the day's events and logins, and recent egress drops; Docker's DNAT counters gave connections per port independently of Cowrie.</li>
+        <li><strong>Shutdown</strong>On 1 Dec (13:33:24 UTC) everything was archived, including the production sshd journal for the same window. Then container, network, firewall chain, ufw rule and cron job were removed. Malware stayed on the server.</li>
+        <li><strong>Analysis</strong>One dependency-free Python script: sessions, behaviour classes, campaign signatures, ASN/country data from Team Cymru [16], and the data file behind every chart here.</li>
+      </ol>
+
+  <div class="callout g">
+    <span class="t">Privacy</span>
+    <p>Attacker IP addresses can be personal data under the GDPR (CJEU, <em>Breyer</em>, C-582/14) [17]. All addresses on this site are shown with the last octet masked, for example <code>120.55.127.x</code>. Malware download servers are shown in full (defanged as <code>hxxp://</code>), as is common practice for indicators of compromise.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5 RESULTS -->
+<section id="results">
+  <div class="sec-head"><span class="sec-num">05</span><div><p class="sec-kicker">28 days of real attack data</p><h2>Results</h2></div><span class="rule"></span></div>
+  <p class="lead">Unless stated otherwise, all figures cover 3 Nov 2026 09:05 UTC to 1 Dec 2026 13:33 UTC and exclude my own test connections.</p>
+
+  <h3 id="r-volume"><span class="i">5.1</span>Volume and timing</h3>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="ctag">First contact</span><div class="big">35 min 34 s</div><p>At 09:40:58 UTC a Telnet bot connected. Twenty minutes later another typed <code>sh</code>, <code>shell</code>, <code>enable</code>, <code>system</code>, <code>ping; sh</code>, the escape sequence from 3.2. Within nine hours, 12 addresses had connected.</p></div>
+    <div class="card pad-s v"><span class="ctag">Total traffic</span><div class="big" data-k="totals.sessions">4,409</div><p><span data-k="totals.events">51,654</span> events: <span data-k="totals.telnet">2,594</span> Telnet and <span data-k="totals.ssh">1,815</span> SSH sessions. The kernel counted 3,997 new connections on port 23, 1,903 on 2222 and only 179 on 2323.</p></div>
+    <div class="card pad-s g"><span class="ctag">Session length</span><div class="big"><span data-k="durations.median">1.9</span><small>s median</small></div><p>90% of sessions ended within <span data-k="durations.p90">12.9</span> s; the longest lasted 185 s. These are machines talking to machines.</p></div>
+  </div>
+
+  <figure>
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">Sessions per day</span><span class="fig-sub">UTC days · stacked by protocol</span></div>
+      <div class="legend"><span><i style="background:var(--series-ssh)"></i>SSH (port 2222)</span><span><i style="background:var(--series-telnet)"></i>Telnet (ports 23, 2323)</span></div>
+      <div class="chart" id="c-daily"></div>
+    </div>
+    <figcaption><b>FIG 2</b>Daily volume is spiky, and each of the two largest bursts came from a single host. On 6 Nov one Alibaba Cloud address opened 1,499 SSH sessions in a few hours. On 25–26 Nov one address in the UAE opened 1,002 Telnet sessions. Without these two hosts, daily traffic ranges from 29 to 172 sessions, with a median of 52.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">When attacks happen</span><span class="fig-sub">sessions per hour (UTC) · logarithmic colour scale</span></div>
+      <div class="legend heat-legend" aria-label="Colour scale"></div>
+      <div class="chart" id="c-heat"></div>
+    </div>
+    <figcaption><b>FIG 3</b>There is no day/night rhythm. Activity is spread across all hours, with short dense bursts (dark cells), as expected from automated scanners running around the clock from many time zones.</figcaption>
+  </figure>
+
+  <h3 id="r-sources"><span class="i">5.2</span>Sources</h3>
+  <p class="lead">The <span data-k="totals.ips">772</span> source addresses belong to <span data-k="totals.asns">376</span> autonomous systems in <span data-k="totals.countries">86</span> countries. The two protocols attract very different populations:</p>
+  <div class="cards c3">
+    <div class="card pad-s v"><span class="ctag">Telnet</span><div class="big"><span data-k="totals.ips_telnet">691</span><small>addresses</small></div><p>About 3.8 sessions each. Mostly residential and mobile ISPs (Rostelecom, China Unicom, Telefónica, Pakistani and Moroccan carriers, even Starlink customers): most likely infected home routers, cameras and DVRs scanning for the next victim.</p></div>
+    <div class="card pad-s b"><span class="ctag">SSH</span><div class="big"><span data-k="totals.ips_ssh">82</span><small>addresses</small></div><p>But only <span data-k="compare.hp_ssh_login_ips">9</span> tried to log in; the rest only read the banner. The heavy hitters are cloud servers (one at Alibaba Cloud, two at DigitalOcean) running dedicated tools.</p></div>
+    <div class="card pad-s g"><span class="ctag">Both / neither</span><div class="big"><span data-k="totals.ips_both">1</span><small>address used both</small></div><p>The United States has the most addresses (100), but China produced the most sessions (1,785), almost all from one host. Some sources are research scanners (ONYPHE, ZGrab, Fingerprintx) that only collect banners.</p></div>
+  </div>
+
+  <div class="grid-2">
+    <figure>
+      <div class="fig">
+        <div class="fig-head"><span class="fig-title">Countries by unique IPs</span><span class="fig-sub">top 12 · hover for sessions</span></div>
+        <div class="chart" id="c-countries"></div>
+      </div>
+      <figcaption><b>FIG 4</b>Country of the source address (Team Cymru, RIR delegation data): where the infected or rented machine is, not necessarily the operator.</figcaption>
+    </figure>
+    <figure>
+      <div class="fig">
+        <div class="fig-head"><span class="fig-title">Top autonomous systems</span><span class="fig-sub">by unique IPs</span></div>
+        <div class="table-wrap"><table><thead><tr><th>ASN</th><th>Network</th><th class="num">IPs</th></tr></thead><tbody id="t-asn"></tbody></table></div>
+      </div>
+    </figure>
+  </div>
+
+  <figure>
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">Most active sources</span><span class="fig-sub">last octet masked</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Source</th><th>CC</th><th>Network</th><th>Protocol</th><th class="num">Sessions</th><th class="num">Logins</th><th>Active</th></tr></thead>
+        <tbody id="t-top-ips"></tbody>
+      </table></div>
+    </div>
+    <figcaption><b>FIG 5</b>The ten most active addresses produced about 65% of all sessions; the top one alone produced <span data-k="totals.top1_share">34.0</span>%. Several Pakistani Telnet sources show exactly 25 sessions and no login, which looks like one scanning tool with a fixed retry budget.</figcaption>
+  </figure>
+
+  <h3 id="r-credentials"><span class="i">5.3</span>Credentials</h3>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="ctag">Attempts</span><div class="big" data-k="totals.logins">3,105</div><p><span data-k="totals.uniq_users">125</span> usernames, <span data-k="totals.uniq_pwds">1,734</span> passwords. Cowrie accepted <span data-k="totals.login_ok">3,087</span> of them, by design.</p></div>
+    <div class="card pad-s v"><span class="ctag">One pair dominates</span><div class="big">admin / admin</div><p>1,127 attempts, almost all from the single UAE host. Without it, the distribution is extremely long-tailed: most passwords were tried once or twice.</p></div>
+    <div class="card pad-s g"><span class="ctag">Mirai dictionary</span><div class="big"><span data-k="totals.mirai_pairs_seen">31</span><small>of ~60 pairs</small></div><p>Credential pairs hard-coded in the original Mirai source: <span data-k="totals.mirai_cred_share">39.4</span>% of all attempts, still <span data-k="totals.mirai_cred_share_nf">10.5</span>% without the UAE flood, ten years after publication.</p></div>
+  </div>
+  <div class="callout v"><span class="t">The target is visible in the passwords</span><p><code>xc3511</code>, <code>vizxv</code>, <code>Pon521</code>, <code>hikvision</code>, <code>icatch99</code>, <code>tlJwpbo6</code> and <code>OxhlwSG8</code> are factory defaults of specific DVR, camera and router models.</p></div>
+  <div class="grid-2">
+    <figure><div class="fig"><div class="fig-head"><span class="fig-title">Top usernames</span><span class="fig-sub">all protocols</span></div><div class="chart" id="c-users"></div></div></figure>
+    <figure><div class="fig"><div class="fig-head"><span class="fig-title">Top passwords</span><span class="fig-sub">all protocols</span></div><div class="chart" id="c-pwds"></div></div></figure>
+  </div>
+  <figure>
+    <div class="table-wrap"><table><thead><tr><th>Pair (username / password)</th><th class="num">Attempts</th></tr></thead><tbody id="t-combos"></tbody></table></div>
+    <figcaption><b>FIG 6</b>Usernames, passwords and the most frequent pairs.</figcaption>
+  </figure>
+
+  <h3 id="r-behaviour"><span class="i">5.4</span>Behaviour</h3>
+  <div class="cards c4">
+    <div class="card pad-s b"><span class="ctag">Tried to log in</span><div class="big">70%</div><p>of all sessions</p></div>
+    <div class="card pad-s v"><span class="ctag">Ran a command</span><div class="big">67%</div><p>after logging in</p></div>
+    <div class="card pad-s g"><span class="ctag">Tried a download</span><div class="big">23</div><p>sessions, only 0.5%</p></div>
+    <div class="card pad-s"><span class="ctag">Payload captured</span><div class="big">14</div><p>sessions</p></div>
+  </div>
+  <p class="lead">The vast majority of "successful" intrusions were reconnaissance or credential validation. Real infection attempts are rare, so they are worth looking at individually.</p>
+  <figure>
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">From connection to payload</span><span class="fig-sub">sessions reaching each stage</span></div>
+      <div class="chart" id="c-funnel"></div>
+    </div>
+    <figcaption><b>FIG 7</b>Attack funnel. "Logged in" is high because Cowrie accepts almost any password. On a real device the drop between stages 2 and 3 would be the security boundary.</figcaption>
+  </figure>
+
+  <div class="grid-2">
+    <div class="card pad-s"><span class="ctag">MITRE ATT&amp;CK mapping [15] · a session can show several</span>
+      <div class="table-wrap"><table><thead><tr><th>Technique</th><th>Observed as</th><th class="num">Sessions</th><th class="num">IPs</th></tr></thead><tbody id="t-tactics"></tbody></table></div>
+    </div>
+    <div class="card pad-s"><span class="ctag">Most frequent commands · all from the loader or the SSH checker</span>
+      <div class="table-wrap"><table><thead><tr><th>Command</th><th class="num">Times</th></tr></thead><tbody id="t-cmds"></tbody></table></div>
+    </div>
+  </div>
+
+  <div class="callout b"><span class="t">SSH clients</span><p>Version strings and HASSH fingerprints show how few tools are behind the SSH traffic. <code>SSH-2.0-Go</code> (Go's <code>x/crypto/ssh</code>) accounts for 1,709 of 1,779 announced clients, and a single HASSH value for 1,498 key exchanges. The rest are research scanners (ZGrab, Fingerprintx), HTTP and TLS clients on the wrong port, and a few real OpenSSH clients.</p></div>
+  <div class="grid-2">
+    <div class="table-wrap" style="margin:0"><table><thead><tr><th>Client version string</th><th class="num">Sessions</th></tr></thead><tbody id="t-clients"></tbody></table></div>
+    <div class="table-wrap" style="margin:0"><table><thead><tr><th>HASSH (client KEX fingerprint)</th><th class="num">Sessions</th></tr></thead><tbody id="t-hassh"></tbody></table></div>
+  </div>
+
+  <h3 id="r-campaigns"><span class="i">5.5</span>Campaigns</h3>
+  <p class="lead">Grouping sessions by their command sequences rather than their source address reveals a small number of distinct operations.</p>
+  <figure>
+    <div class="table-wrap"><table><thead><tr><th>Campaign and what it does</th><th class="num">Sessions</th><th class="num">IPs</th><th>Seen</th></tr></thead><tbody id="t-campaigns"></tbody></table></div>
+    <figcaption><b>FIG 8</b>Campaigns identified from command signatures. The Go SSH checker and the HISILICON loader together account for almost two thirds (64%) of all sessions.</figcaption>
+  </figure>
+  <div class="cards c2">
+    <div class="card v"><span class="ctag">The "HISILICON" loader</span><p>Seen throughout the month (3–30 Nov), from 20 addresses. Every session ran the same script: CLI escape, <code>/bin/busybox HISILICON</code> (HiSilicon is the chipset in many cheap DVRs and IP cameras), the writable-directory sweep over twelve paths, and <code>cat /proc/self/exe</code> to read the CPU type.</p><p>In the honeypot the chain ends there: the emulated <code>/proc/self/exe</code> does not look like an embedded binary, so the loader never decided which bot to serve.</p></div>
+    <div class="card g"><span class="ctag">The competing-bot killer</span><p>A shell script, typed over Telnet by 10 addresses, that walks <code>/proc</code> and kills every process named after a rival family:</p><p><code>mirai</code> <code>sora</code> <code>mozi</code> <code>hajime</code> <code>tsunami</code> <code>gafgyt</code> <code>yakuza</code> <code>owari</code> <code>josho</code> <code>ECCHI</code></p><p>It shows the competition between botnets that Antonakakis et al. describe [8]: a vulnerable device is a contested resource.</p></div>
+  </div>
+
+  <h3 id="r-malware"><span class="i">5.6</span>Captured payloads</h3>
+  <p class="lead">Cowrie stored every file an attacker downloaded or wrote. Most were empty marker files from the directory sweep. Seven distinct non-trivial files remained, six of them malicious.</p>
+  <figure>
+    <div class="table-wrap"><table><thead><tr><th>SHA-256 (prefix)</th><th>Type</th><th class="num">Size</th><th>Source</th><th>First seen</th></tr></thead><tbody id="t-malware"></tbody></table></div>
+    <figcaption><b>FIG 9</b>Files captured by the honeypot. Full SHA-256 hashes are in <code>data.js</code>. The samples were never executed and were not copied off the server.</figcaption>
+  </figure>
+
+  <div class="card frame v">
+    <span class="ctag">persist.sh · the "ReflectNET persistence stager" · 18 Nov</span>
+    <p>After a connectivity check (a file called <code>canary</code> that just contains <code>ok</code>), it maps <code>uname -m</code> to one of 11 CPU builds and downloads the bot from <code>/hiddenbin/&lt;arch&gt;</code> with whatever exists: wget, busybox wget, curl or tftp. It saves the bot as a hidden <code>.x</code> in the first writable directory such as <code>/var/run</code>, <code>/dev/shm</code> or <code>/tmp</code>, then writes a watchdog that re-downloads and restarts it every 45 seconds if it is gone. Finally it installs <strong>six independent persistence mechanisms</strong> for the watchdog:</p>
+    <div class="cards c3" style="margin:12px 0">
+      <div class="card pad-s" style="box-shadow:none"><span class="idx">01</span>crontab: <code>@reboot</code> and every 5 minutes</div>
+      <div class="card pad-s" style="box-shadow:none"><span class="idx">02</span><code>/etc/rc.local</code></div>
+      <div class="card pad-s" style="box-shadow:none"><span class="idx">03</span>SysV script <code>/etc/init.d/syshelper</code>, runlevels 2–5</div>
+      <div class="card pad-s" style="box-shadow:none;border-color:#c9c1f3;background:var(--violet-soft)"><span class="idx">04</span><strong>systemd <code>syshelper.service</code> with <code>Restart=always</code></strong></div>
+      <div class="card pad-s" style="box-shadow:none"><span class="idx">05</span>hooks in <code>/etc/profile</code>, <code>.profile</code>, <code>.bashrc</code></div>
+      <div class="card pad-s" style="box-shadow:none"><span class="idx">06</span>respawn line in <code>/etc/inittab</code> (BusyBox firmware)</div>
+    </div>
+    <p>Removing any single one of them is useless: each of the others still restarts the watchdog, and the watchdog restarts the bot. The x86-64 bot it fetched (217 KB, statically linked and stripped) was also captured.</p>
+  </div>
+  <div class="cards c2" style="margin-top:14px">
+    <div class="card b"><span class="ctag">a.sh · multi-architecture loader · 20 Nov</span><p>Reads <code>/proc/mounts</code> and <em>scores</em> each filesystem (ext4 = 10, jffs2 = 7, vfat = 5, bonus for <code>/data</code>, <code>/etc</code>, <code>/mnt/mtd</code>) to find storage that survives a reboot. Downloads 14 architecture builds, runs each with a 3-second timeout until one works, deletes the rest, and renames the winner <code>ueventd</code> to look like a system daemon.</p></div>
+    <div class="card g"><span class="ctag">Echo-hex dropper · 30 Nov – 1 Dec</span><p>Six hosts wrote the same 2,016-byte static MIPS executable byte by byte with <code>echo -ne</code>, after <code>wget</code>, <code>tftp</code>, <code>ftpget</code> and <code>curl</code> all failed. Its only string is <code>GET /mpsl HTTP/1.0</code>: a minimal HTTP client whose job is to fetch the real bot (<code>mpsl</code> = MIPS little-endian).</p></div>
+  </div>
+
+  <div class="grid-2" style="margin-top:14px">
+    <div class="card g"><span class="ctag">The isolation at work</span><p>The egress filter dropped and logged connection attempts from the honeypot to <span data-k="drop_dst">27</span> external addresses, mostly <strong>TFTP (port 69)</strong> and <strong>FTP (port 21)</strong>, the channels loaders tried before falling back to HTTP.</p><p>One captured "file" is not malware at all: it holds Cowrie's own <code>tftp: Transfer timed out</code>, which an attacker redirected into a file. It shows the filter blocking a download in real time.</p></div>
+    <div class="table-wrap" style="margin:0;align-self:start"><table><thead><tr><th>Blocked destination port</th><th class="num">Logged packets</th></tr></thead><tbody id="t-drops"></tbody></table></div>
+  </div>
+
+  <h3 id="r-compare"><span class="i">5.7</span>Honeypot vs. production: the same server, two SSH ports</h3>
+  <p class="lead">The assignment asks for a comparison with attacks on real operation. The honeypot shared its IP address with a production server whose real SSH daemon listens on port 22 with password authentication disabled. Its journal for the same 28-day window records every rejected attempt (my own logins and the CI/CD runners excluded).</p>
+  <figure>
+    <div class="fig">
+      <div class="fig-head"><span class="fig-title">Cumulative SSH login attempts</span><span class="fig-sub">same IP address · same period · hover for daily values</span></div>
+      <div class="legend"><span><i class="line" style="background:var(--series-ssh)"></i>Honeypot SSH, port 2222</span><span><i class="line" style="background:var(--series-real)"></i>Production sshd, port 22 (key-only)</span></div>
+      <div class="chart" id="c-compare"></div>
+    </div>
+    <figcaption><b>FIG 10</b>Both curves climb in steps rather than steadily. On the honeypot the 6 Nov burst dominates. On the production port almost everything arrived on 10, 13 and 25 Nov, each day from a single host.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th class="num">Honeypot SSH (:2222)</th><th class="num">Production sshd (:22)</th></tr></thead>
+      <tbody>
+        <tr><td>Login attempts</td><td class="num" data-k="compare.hp_ssh_logins">1,697</td><td class="num" data-k="compare.real_attempts">893</td></tr>
+        <tr><td>Addresses that connected</td><td class="num" data-k="compare.hp_ssh_ips">82</td><td class="num" data-k="compare.real_ips">48</td></tr>
+        <tr><td>Addresses that tried to log in</td><td class="num" data-k="compare.hp_ssh_login_ips">9</td><td class="num" data-k="compare.real_auth_ips">14</td></tr>
+        <tr><td>Share of attempts from the top 3 hosts</td><td class="num"><span data-k="compare.hp_top3_pct">98</span>%</td><td class="num"><span data-k="compare.real_top3_pct">99</span>%</td></tr>
+        <tr><td>Connected to both ports</td><td class="num" colspan="2" style="text-align:center"><span data-k="compare.overlap_ssh">2</span> addresses (scanners only; none of the 14 port-22 login hosts)</td></tr>
+        <tr><td>What the attacker learns</td><td>Password accepted, shell</td><td>Rejected before any password is checked</td></tr>
+        <tr><td>Usernames tried</td><td>root, admin, user, ubuntu, many application accounts</td><td>admin, user, debian, root, ubuntu, ~86 each per host</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="idx">FINDING 01</span><p class="card-title">Different populations</p><p>Only 2 of the 128 addresses seen on either SSH port connected to both, and neither tried to log in on port 22. The hosts that brute-forced port 22 never touched port 2222, and vice versa. A honeypot on a non-standard port measures one slice of the threat, not the whole of it.</p></div>
+    <div class="card pad-s v"><span class="idx">FINDING 02</span><p class="card-title">Port 22: very few attackers</p><p>Of the 48 addresses that connected to the real daemon, 34 only read the banner or failed the key exchange. Three hosts produced 882 of 893 attempts: one in the US on 10 Nov (407), one in Germany on 13 Nov (419), one in Bulgaria on 25 Nov (56). The first two used the same tool: <code>admin</code>, <code>user</code>, <code>debian</code>, <code>root</code>, <code>ubuntu</code>, about 86 times each.</p></div>
+    <div class="card pad-s g"><span class="idx">FINDING 03</span><p class="card-title">Key-only makes it harmless</p><p>Password authentication has been disabled since August (section 6), so none of the 893 attempts on port 22 could succeed and the attacker learned nothing. The 1,697 attempts on the honeypot show what the same kind of traffic does once it is let in.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 6 OWN VIEW -->
+<section id="own-view">
+  <div class="sec-head"><span class="sec-num">06</span><div><p class="sec-kicker">What I built and what I think</p><h2>Own view and contribution</h2></div><span class="rule"></span></div>
+
+  <h3><span class="i">6.1</span>What I built</h3>
+  <p class="lead">The honeypot software is Cowrie, but the deployment, the isolation design and the analysis are my own work:</p>
+  <div class="cards c3">
+    <div class="card pad-s b"><span class="idx">01</span><p class="card-title">Isolation design</p><p>Five layers for a shared production host (4.3), verified with connection tests from inside the container. The egress filter is the key part: it allows the downloads that make malware capture possible, but nothing that could turn the honeypot into an attack relay or spam source.</p></div>
+    <div class="card pad-s v"><span class="idx">02</span><p class="card-title">Data pipeline</p><p>Daily off-container archiving with 150-day retention, a status script, and a clean shutdown procedure that preserved all evidence.</p></div>
+    <div class="card pad-s g"><span class="idx">03</span><p class="card-title">Analysis script</p><p><code>analyze.py</code>, standard library only: session reconstruction, ATT&amp;CK mapping, campaign signatures, Mirai dictionary matching, ASN enrichment, comparison with the production SSH journal.</p></div>
+    <div class="card pad-s b"><span class="idx">04</span><p class="card-title">Manual malware analysis</p><p>The captured scripts (5.6) were read as text on the server, without executing anything.</p></div>
+    <div class="card pad-s v"><span class="idx">05</span><p class="card-title">This website</p><p>Interactive charts generated directly from the analysis output.</p></div>
+  </div>
+
+  <h3><span class="i">6.2</span>Comparison with a real intrusion on the same server</h3>
+  <div class="callout v">
+    <span class="t">Why this project matters to me</span>
+    <p>In August 2026 I discovered that this server had been compromised months earlier. The comparison below is the main reason I chose this topic.</p>
+  </div>
+  <div class="card frame">
+    <p>While setting up a database backup in August 2026, I found an unknown entry in the root crontab. It pointed to a binary disguised as <code>ntpclient</code> in a hidden directory named <code>/root/.systemd-utils/</code>. The binary was statically linked, stripped, read an encrypted configuration, and tried to reach a command-and-control server. Its strings showed it could open a pseudo-terminal, which means it gave its operator an interactive shell. It had been installed on <strong>19 December 2025</strong> and had run unnoticed for eight months.</p>
+    <p>The investigation found <strong>two independent persistence mechanisms</strong>: the cron <code>@reboot</code> entry, and a systemd unit <code>systemd-utils.service</code> with <code>Restart=always</code>, named to look like part of the operating system. Deleting only the cron entry, which is the obvious fix, would not have removed the implant. The probable entry point was SSH with password authentication and root login enabled. In addition, a PostgreSQL port had been left open to the Internet and had received <strong>101,731 failed login attempts</strong>. Connection logging was disabled there, so neither the sources nor a possible successful login could be determined.</p>
+    <p><strong>The attacker was never identified</strong>, for one reason: by August, nothing from December 2025 was left. The authentication log was kept for four weeks, the system journal for seven days.</p>
+  </div>
+  <p class="lead" style="margin-top:16px">The honeypot shows that this was not an unusual, targeted attack. It was ordinary:</p>
+  <div class="cards c3">
+    <div class="card pad-s v"><span class="ctag">Same techniques</span><p>The <strong>ReflectNET stager captured on 18 November uses the same two persistence techniques</strong> as the implant on my server: a cron <code>@reboot</code> entry and a systemd service with an innocent system-like name and <code>Restart=always</code>. It adds four more. This is the standard toolkit of commodity Linux malware.</p></div>
+    <div class="card pad-s b"><span class="ctag">Same exposure</span><p>The honeypot was found within 35 minutes and received over 150 sessions a day. A server with password SSH and a weak or reused root password is not a question of <em>whether</em> but of <em>when</em>.</p></div>
+    <div class="card pad-s g"><span class="ctag">The missing data</span><p>The data that let me describe these attackers (timestamps, sources, credentials, commands, file hashes) is exactly the data that was missing in August.</p></div>
+  </div>
+  <div class="callout g"><span class="t">Changes made to the production server since then</span><p>Key-only SSH, PostgreSQL closed, log retention extended to six months, and the root crontab and systemd units checked. Every one of them corresponds to a step in the attack chains observed here.</p></div>
+
+  <h3><span class="i">6.3</span>My assessment</h3>
+  <div class="cards c3">
+    <div class="card b"><span class="ctag">Telnet is not dead</span><p>I expected SSH to dominate. Instead, Telnet produced 59% of the sessions and 90% of the unique attackers, almost all of them infected consumer devices using credentials from a dictionary published ten years ago. The IoT problem Mirai exposed in 2016 is still not fixed: the devices are still sold with default passwords, and they are still on the Internet.</p></div>
+    <div class="card v"><span class="ctag">Volume is a poor measure</span><p>Two hosts produced 57% of all sessions. One Alibaba Cloud machine running a credential checker made the busiest day of the month, but did nothing beyond typing <code>echo ok</code>. The dangerous activity (the ReflectNET stager, the multi-arch loader) came from single sessions that are invisible in any per-day chart. Sessions have to be read individually, not only counted.</p></div>
+    <div class="card g"><span class="ctag">Medium interaction: a good trade-off</span><p>Cowrie let attackers show their full scripts and captured real malware at almost no risk. But its emulation is imperfect: the HISILICON loader never got past <code>cat /proc/self/exe</code>, because the fake answer did not look like an embedded device. A high-interaction backend or an emulated MIPS profile would have seen more.</p></div>
+  </div>
+
+  <h3><span class="i">6.4</span>Limitations</h3>
+  <div class="cards c2">
+    <div class="card pad-s"><p class="card-title">One sensor, one IP, 28 days</p><p>The results describe what reaches one Hostinger address in one month. Volume here was low compared with values often reported for cloud IPs, possibly because of filtering at the provider's edge. Several sensors in different networks, as in the distributed design of [7], would separate local effects from global trends.</p></div>
+    <div class="card pad-s"><p class="card-title">Port 22 was not part of the trap</p><p>Real SSH stayed on 22 because production deployments depend on it. A migration (administration on another port, 22 given to Cowrie) was prepared but not finished. Section 5.7 shows this matters: ports 22 and 2222 see different attackers.</p></div>
+    <div class="card pad-s"><p class="card-title">Detectability</p><p>Cowrie can be fingerprinted [14]. Careful human attackers have probably recognised it and left, so the data is biased towards automated attacks.</p></div>
+    <div class="card pad-s"><p class="card-title">Geolocation</p><p>Describes where the machine is, not who operates it. Most sources are compromised devices or rented servers.</p></div>
+    <div class="card pad-s"><p class="card-title">Shared host</p><p>Running the honeypot on a production server was a deliberate, accepted risk. A container escape would have exposed the real services. The five isolation layers make this much harder but not impossible; a dedicated server is the better choice for a long-term deployment.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 7 CONCLUSION -->
+<section id="conclusion">
+  <div class="sec-head"><span class="sec-num">07</span><div><p class="sec-kicker">Goals met and lessons</p><h2>Conclusion</h2></div><span class="rule"></span></div>
+  <p class="lead">A Cowrie honeypot was selected, installed and configured on a public server, isolated with five independent layers, operated for 28.2 days and removed cleanly with all data preserved. It met all three goals of the assignment:</p>
+  <div class="cards c3">
+    <div class="card b"><p class="card-title"><span class="check">✓</span>Deployment</p><p>The isolation worked as designed. The egress filter blocked the loaders' TFTP and FTP downloads and every attempt to reach private networks or mail servers, while HTTP downloads were captured for analysis. The production services ran unaffected throughout.</p></div>
+    <div class="card v"><p class="card-title"><span class="check">✓</span>Analysis</p><p><span data-k="totals.sessions">4,409</span> sessions from <span data-k="totals.ips">772</span> addresses in <span data-k="totals.countries">86</span> countries, the first within 36 minutes. Almost all traffic belongs to a handful of automated campaigns: Mirai-family IoT loaders on Telnet and a Go credential checker on SSH. Six malicious payloads were captured, including a stager with six persistence mechanisms.</p></div>
+    <div class="card g"><p class="card-title"><span class="check">✓</span>Comparison with real operation</p><p>The production SSH daemon on the same address received 893 login attempts, 99% of them from three hosts that never touched the honeypot. None could succeed, because password authentication is disabled.</p></div>
+  </div>
+  <div class="cards c2">
+    <div class="card frame">
+      <span class="ctag">Practical lessons for running a server</span>
+      <ul>
+        <li>Disable password authentication for SSH.</li>
+        <li>Never expose databases or Telnet to the Internet.</li>
+        <li>Keep logs long enough to investigate an intrusion that is discovered months later.</li>
+        <li>When cleaning up, look for <em>every</em> persistence mechanism, not just the first one found. The ReflectNET stager installed six; the implant on my own server had two.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="ctag">Future work</span>
+      <ul>
+        <li>A second sensor in a different network for comparison</li>
+        <li>Giving port 22 to the honeypot</li>
+        <li>A high-interaction backend for the IoT loaders</li>
+        <li>Automatic lookup of captured hashes in public malware databases</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 8 REFERENCES -->
+<section id="references">
+  <div class="sec-head"><span class="sec-num">08</span><div><p class="sec-kicker">Sources</p><h2>References</h2></div><span class="rule"></span></div>
+  <div class="card">
+  <ol class="refs">
+    <li>C. Stoll, <em>The Cuckoo's Egg: Tracking a Spy Through the Maze of Computer Espionage</em>. New York: Doubleday, 1989.</li>
+    <li>B. Cheswick, "An Evening with Berferd, in Which a Cracker Is Lured, Endured, and Studied," in <em>Proc. Winter USENIX Conference</em>, San Francisco, 1992.</li>
+    <li>L. Spitzner, <em>Honeypots: Tracking Hackers</em>. Boston: Addison-Wesley, 2002.</li>
+    <li>N. Provos and T. Holz, <em>Virtual Honeypots: From Botnet Tracking to Intrusion Detection</em>. Addison-Wesley, 2007.</li>
+    <li>M. Nawrocki, M. Wählisch, T. C. Schmidt, C. Keil, and J. Schönfelder, "A Survey on Honeypot Software and Data Analysis," arXiv:1608.06249, 2016.</li>
+    <li>N. Provos, "A Virtual Honeypot Framework," in <em>Proc. 13th USENIX Security Symposium</em>, San Diego, 2004.</li>
+    <li>J. Šafařík, M. Voznák, F. Řezáč, P. Partila, and K. Tomala, "Automatic analysis of attack data from distributed honeypot network," in <em>Proc. SPIE 8755, Mobile Multimedia/Image Processing, Security, and Applications 2013</em>, 875512, 2013. <a href="https://doi.org/10.1117/12.2015514">doi:10.1117/12.2015514</a></li>
+    <li>M. Antonakakis et al., "Understanding the Mirai Botnet," in <em>Proc. 26th USENIX Security Symposium</em>, Vancouver, 2017, pp. 1093–1110. <a href="https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/antonakakis">usenix.org</a></li>
+    <li>Y. M. Pa Pa, S. Suzuki, K. Yoshioka, T. Matsumoto, T. Kasama, and C. Rossow, "IoTPOT: Analysing the Rise of IoT Compromises," in <em>Proc. 9th USENIX Workshop on Offensive Technologies (WOOT '15)</em>, Washington, D.C., 2015. <a href="https://www.usenix.org/conference/woot15/workshop-program/presentation/pa">usenix.org</a></li>
+    <li>M. Oosterhof et al., <em>Cowrie SSH/Telnet Honeypot</em>, version 3.1.5. <a href="https://github.com/cowrie/cowrie">github.com/cowrie/cowrie</a>, documentation: <a href="https://docs.cowrie.org/">docs.cowrie.org</a></li>
+    <li>Deutsche Telekom Security, <em>T-Pot: The All In One Multi Honeypot Platform</em>. <a href="https://github.com/telekom-security/tpotce">github.com/telekom-security/tpotce</a></li>
+    <li>C. Kolias, G. Kambourakis, A. Stavrou, and J. Voas, "DDoS in the IoT: Mirai and Other Botnets," <em>Computer</em>, vol. 50, no. 7, pp. 80–84, 2017.</li>
+    <li>B. Reardon and A. Karimi, <em>HASSH: a network fingerprinting standard for SSH clients and servers</em>, Salesforce, 2018. <a href="https://github.com/salesforce/hassh">github.com/salesforce/hassh</a></li>
+    <li>A. Vetterl and R. Clayton, "Bitter Harvest: Systematically Fingerprinting Low- and Medium-interaction Honeypots at Internet Scale," in <em>Proc. 12th USENIX Workshop on Offensive Technologies (WOOT '18)</em>, Baltimore, 2018. <a href="https://www.usenix.org/conference/woot18/presentation/vetterl">usenix.org</a></li>
+    <li>The MITRE Corporation, <em>MITRE ATT&amp;CK</em>, Enterprise matrix (Linux). <a href="https://attack.mitre.org/">attack.mitre.org</a></li>
+    <li>Team Cymru, <em>IP to ASN Mapping Service</em>. <a href="https://www.team-cymru.com/ip-asn-mapping">team-cymru.com/ip-asn-mapping</a></li>
+    <li>Court of Justice of the EU, Judgment of 19 October 2016, <em>Patrick Breyer v Bundesrepublik Deutschland</em>, C-582/14, ECLI:EU:C:2016:779.</li>
+  </ol>
+  </div>
+</section>
+
+<!-- ============================================================ APPENDIX -->
+<section id="appendix">
+  <div class="sec-head"><span class="sec-num">A</span><div><p class="sec-kicker">Data and timeline</p><h2>Appendix: reproducibility</h2></div><span class="rule"></span></div>
+  <div class="grid-2">
+    <div class="table-wrap" style="margin:0">
+      <table>
+        <thead><tr><th>Artefact</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><code>raw/…/log/cowrie/cowrie.json.*</code></td><td>29 daily Cowrie JSON logs</td></tr>
+          <tr><td><code>raw/…/lib/cowrie/tty/</code></td><td><span data-k="totals.tty">51</span> TTY session recordings (replayable with Cowrie's <code>playlog</code>)</td></tr>
+          <tr><td><code>raw/var/lib/honeypot/final/</code></td><td>Shutdown timestamps, DNAT counters, egress-drop log, SHA-256 and file type of every captured file</td></tr>
+          <tr><td><code>raw/sshd-real-window.log</code></td><td>Production sshd journal for the same window (5.7)</td></tr>
+          <tr><td><code>raw/opt/honeypot/</code></td><td>Compose file, firewall script and unit, export and status scripts as deployed</td></tr>
+          <tr><td><code>analysis/analyze.py</code></td><td>The complete analysis; regenerates <code>site/data.js</code></td></tr>
+          <tr><td>Malware samples</td><td>Kept only in the server-side archive, not distributed. Available to the lecturer on request.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap" style="margin:0;align-self:start">
+      <table>
+        <thead><tr><th>Date</th><th>Milestone</th></tr></thead>
+        <tbody>
+          <tr><td>20 Sep 2026</td><td>Topic 13 assigned</td></tr>
+          <tr><td>6 Oct 2026</td><td>Tool selection (Cowrie), deployment scripts and analysis prototype prepared</td></tr>
+          <tr><td>3 Nov 2026</td><td>Honeypot live 09:05 UTC; isolation verified; first attack 09:40 UTC</td></tr>
+          <tr><td>4 Nov 2026</td><td>Low SSH volume on 2222 observed; migration of port 22 prepared (not completed)</td></tr>
+          <tr><td>1 Dec 2026</td><td>Data frozen 13:33 UTC, honeypot stopped and removed, evidence archived</td></tr>
+          <tr><td>11 Dec 2026</td><td>Submission</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>Semester project · Security in Communications · VŠB-TUO 2026/27 · Arda Coşkun (COS0035)</span>
+  <span>Data generated <span data-k="generated"></span> · attacker IPs masked to /24</span>
+</footer>
+</main>
+</div>
+
+<script src="data.js"></script>
+<script src="assets/charts.js"></script>
+</body>
+</html>
